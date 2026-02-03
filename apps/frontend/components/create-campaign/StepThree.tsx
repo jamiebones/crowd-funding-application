@@ -1,6 +1,6 @@
 import { CampaignFormData } from '@/app/new-project/page';
 import { useState, useEffect } from 'react';
-import { useWriteContract, useWaitForTransactionReceipt, useChainId, useReadContract } from 'wagmi';
+import { useWriteContract, useWaitForTransactionReceipt, useChainId, useReadContract, useAccount } from 'wagmi';
 import { parseEther, decodeEventLog, formatEther } from 'viem';
 import { FACTORY_ADDRESS, CATEGORIES } from '@/lib/constants';
 import FactoryABI from '@/abis/CrowdFundingFactory.json';
@@ -14,6 +14,7 @@ interface StepThreeProps {
 }
 
 export function StepThree({ formData, onBack, onSuccess }: StepThreeProps) {
+  const { address } = useAccount();
   const [error, setError] = useState<string>('');
   const [serverTxHash, setServerTxHash] = useState<string>('');
   const [isServerCreating, setIsServerCreating] = useState(false);
@@ -35,6 +36,30 @@ export function StepThree({ formData, onBack, onSuccess }: StepThreeProps) {
   });
 
   const category = CATEGORIES.find(c => c.id === formData.category);
+  
+  // Cleanup pending campaign after successful creation
+  const cleanupPendingCampaign = async () => {
+    const ownerAddress = formData.serverWallet || address;
+    
+    if (!ownerAddress) return;
+
+    try {
+      const response = await fetch(`/api/pending-campaigns?address=${ownerAddress}`, {
+        method: 'DELETE',
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        console.log('✅ Pending campaign cleaned up successfully');
+      } else {
+        console.warn('Failed to cleanup pending campaign:', data.error);
+      }
+    } catch (error) {
+      console.error('Error cleaning up pending campaign:', error);
+      // Don't block success flow if cleanup fails
+    }
+  };
   
   // Get block explorer URL based on chain
   const getBlockExplorerUrl = (txHash: string) => {
@@ -140,6 +165,10 @@ export function StepThree({ formData, onBack, onSuccess }: StepThreeProps) {
             if (campaignAddress && formData.arweaveTxId) {
               setPollingStatus(false);
               setIsServerCreating(false);
+              
+              // Cleanup pending campaign
+              await cleanupPendingCampaign();
+              
               onSuccess(campaignAddress, formData.arweaveTxId);
             } else {
               setError('Campaign created but address not found');
@@ -208,8 +237,11 @@ export function StepThree({ formData, onBack, onSuccess }: StepThreeProps) {
           // The event returns: (owner, contractAddress, detailsId, title, category, duration, goal)
           const campaignAddress = (decoded.args as any).contractAddress;
           
-          if (campaignAddress) {
-            onSuccess(campaignAddress, formData.arweaveTxId);
+          if (campaignAddress && formData.arweaveTxId) {
+            // Cleanup pending campaign before success
+            cleanupPendingCampaign().then(() => {
+              onSuccess(campaignAddress, formData.arweaveTxId!);
+            });
           } else {
             setError('Could not extract campaign address from transaction');
           }

@@ -1,6 +1,7 @@
 import { CampaignFormData } from '@/app/new-project/page';
 import { useState, useCallback, useRef } from 'react';
 import { Upload, X, AlertCircle, Loader2, FileImage, FileVideo } from 'lucide-react';
+import { useAccount } from 'wagmi';
 
 interface StepTwoProps {
   formData: CampaignFormData;
@@ -69,6 +70,7 @@ async function uploadChunk(
 }
 
 export function StepTwo({ formData, updateFormData, onNext, onBack }: StepTwoProps) {
+  const { address } = useAccount();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -269,6 +271,41 @@ export function StepTwo({ formData, updateFormData, onNext, onBack }: StepTwoPro
 
       // Save Arweave transaction ID
       updateFormData({ arweaveTxId: result.transactionId });
+
+      // Save draft to database (pending campaign)
+      const ownerAddress = formData.serverWallet || address;
+      if (ownerAddress) {
+        try {
+          const draftResponse = await fetch('/api/pending-campaigns', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              ownerAddress,
+              title: formData.title,
+              category: formData.category,
+              goal: formData.goal,
+              duration: formData.duration,
+              description: formData.description,
+              arweaveTxId: result.transactionId,
+              serverWallet: formData.serverWallet,
+            }),
+          });
+
+          const draftResult = await draftResponse.json();
+          
+          if (!draftResult.success) {
+            console.warn('Failed to save draft:', draftResult.error);
+            // Don't block user flow if draft save fails
+          } else {
+            console.log('✅ Draft saved successfully');
+          }
+        } catch (draftError) {
+          console.error('Error saving draft:', draftError);
+          // Don't block user flow if draft save fails
+        }
+      }
 
       // Proceed to next step
       setTimeout(() => {
