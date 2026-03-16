@@ -12,7 +12,8 @@ import { MilestoneTimeline } from '@/components/campaign/MilestoneTimeline';
 import { RecentDonations } from '@/components/campaign/RecentDonations';
 import { BusinessDetailsDisplay } from '@/components/campaign/BusinessDetailsDisplay';
 import { CATEGORIES } from '@/lib/constants';
-import { Loader2 } from 'lucide-react';
+import { Loader2, ShieldX } from 'lucide-react';
+import { useFlaggedCheck } from '@/lib/hooks/useFlaggedCampaigns';
 
 export default function CampaignDetailPage() {
   const params = useParams();
@@ -20,6 +21,9 @@ export default function CampaignDetailPage() {
   
   // Use the address directly as campaign ID (lowercased for consistency)
   const campaignId = address.toLowerCase();
+
+  // Check if campaign is flagged
+  const { isFlagged, isLoading: flagCheckLoading } = useFlaggedCheck(campaignId);
 
   const { data, loading, error, refetch } = useQuery(GET_CAMPAIGN_DETAIL, {
     variables: { id: campaignId },
@@ -64,12 +68,37 @@ export default function CampaignDetailPage() {
   }, [campaign?.campaignCID]);
 
   // Loading state
-  if (loading) {
+  if (loading || flagCheckLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
           <Loader2 className="w-12 h-12 text-blue-600 dark:text-blue-400 animate-spin mx-auto mb-4" />
           <p className="text-gray-600 dark:text-gray-400">Loading campaign...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Flagged campaign - don't show
+  if (isFlagged) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center max-w-md">
+          <div className="bg-red-100 dark:bg-red-900/30 rounded-full h-20 w-20 flex items-center justify-center mx-auto mb-6">
+            <ShieldX className="h-10 w-10 text-red-600 dark:text-red-400" />
+          </div>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
+            Campaign Unavailable
+          </h1>
+          <p className="text-gray-600 dark:text-gray-400 mb-6">
+            This campaign has been flagged and is no longer available for viewing.
+          </p>
+          <a
+            href="/projects"
+            className="inline-flex items-center justify-center px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg transition-colors"
+          >
+            Browse Other Campaigns
+          </a>
         </div>
       </div>
     );

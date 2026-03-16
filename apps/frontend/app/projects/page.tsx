@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { Plus, Gift } from 'lucide-react';
 import { CampaignCardSkeleton } from '@/components/LoadingSkeletons';
 import { fetchArweaveTitles } from '@/lib/fetchArweaveTitles';
+import { useFlaggedBatchCheck } from '@/lib/hooks/useFlaggedCampaigns';
 
 const ITEMS_PER_PAGE = 12;
 
@@ -103,10 +104,22 @@ export default function ProjectsPage() {
     fetchTitles();
   }, [data?.campaigns]);
 
+  // Get campaign addresses for batch flagged check
+  const campaignAddresses = useMemo(() => {
+    const campaigns = campaignsWithTitles.length > 0 ? campaignsWithTitles : (data?.campaigns || []);
+    return campaigns.map((c: Campaign) => c.id);
+  }, [campaignsWithTitles, data?.campaigns]);
+
+  // Check which campaigns are flagged
+  const { isFlagged, isLoading: flagCheckLoading } = useFlaggedBatchCheck(campaignAddresses);
+
   // Filter by progress and search locally (since subgraph doesn't support these easily)
   const filteredCampaigns = useMemo(() => {
     // Use campaigns with fetched titles if available, otherwise use raw data
     let campaigns = campaignsWithTitles.length > 0 ? campaignsWithTitles : (data?.campaigns || []);
+
+    // Filter out flagged campaigns
+    campaigns = campaigns.filter((campaign: Campaign) => !isFlagged(campaign.id));
 
     // Get current timestamp for real-time status checks
     const now = Math.floor(Date.now() / 1000);
@@ -164,7 +177,7 @@ export default function ProjectsPage() {
     }
 
     return campaigns;
-  }, [campaignsWithTitles, data?.campaigns, selectedStatus, selectedProgress, searchQuery]);
+  }, [campaignsWithTitles, data?.campaigns, selectedStatus, selectedProgress, searchQuery, isFlagged]);
 
   const totalPages = Math.ceil((filteredCampaigns.length || 0) / ITEMS_PER_PAGE);
 

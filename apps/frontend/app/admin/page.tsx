@@ -224,7 +224,7 @@ export default function AdminPage() {
     withdrawFunds({
       address: FACTORY_ADDRESS,
       abi: FACTORY_ABI,
-      functionName: 'withdrawFactoryFunds',
+      functionName: 'withdrawFunds',
     });
   };
 
@@ -362,6 +362,25 @@ export default function AdminPage() {
             <p className="text-2xl font-bold text-gray-900 dark:text-white">
               {stats.totalVotes}
             </p>
+          </div>
+        </div>
+
+        {/* Quick Links */}
+        <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 mb-8">
+          <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-4">
+            Quick Actions
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <Link
+              href="/admin/flagged"
+              className="flex items-center gap-3 p-4 bg-red-50 dark:bg-red-900/20 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors border border-red-200 dark:border-red-800"
+            >
+              <AlertTriangle className="h-6 w-6 text-red-600" />
+              <div>
+                <p className="font-semibold text-gray-900 dark:text-white">Flagged Campaigns</p>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Manage flagged campaigns</p>
+              </div>
+            </Link>
           </div>
         </div>
 
