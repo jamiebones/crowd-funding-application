@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
 
     } catch (error) {
         console.error('Error saving pending campaign:', error);
-        
+
         // Handle unique constraint violation (shouldn't happen with upsert, but just in case)
         if ((error as any).code === 11000) {
             return NextResponse.json(

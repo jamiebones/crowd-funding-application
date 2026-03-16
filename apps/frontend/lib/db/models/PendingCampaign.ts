@@ -14,21 +14,21 @@ import mongoose, { Schema, model, models, Document } from 'mongoose';
 
 export interface IPendingCampaign extends Document {
     ownerAddress: string; // User's wallet address
-    
+
     // Step 1 data
     title: string;
     category: number;
     goal: string; // In BNB
     duration: number; // In days
-    
+
     // Step 2 data
     description: string;
     arweaveTxId: string; // Arweave transaction ID for uploaded content
-    
+
     // Metadata
     createdAt: Date;
     updatedAt: Date;
-    
+
     // Optional: Server wallet (if created via server wallet)
     serverWallet?: string;
 }
