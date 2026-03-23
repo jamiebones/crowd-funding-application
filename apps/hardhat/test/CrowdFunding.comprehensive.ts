@@ -173,16 +173,12 @@ describe("CrowdFunding - Comprehensive Tests", () => {
             expect(await campaign.donors(donor1.address)).to.equal(donationAmount);
         });
 
-        it("Should mint tokens equal to donation amount (with default 1x scale)", async () => {
-            const { campaign, token, donor1, factory } = await loadFixture(deployCampaignFixture);
-
-            // Verify default scale is 1
-            expect(await factory.getDonationScale()).to.equal(1);
+        it("Should mint tokens equal to donation amount (1:1)", async () => {
+            const { campaign, token, donor1 } = await loadFixture(deployCampaignFixture);
 
             const donationAmount = ethers.parseEther("1");
             await campaign.connect(donor1).giveDonationToCause({ value: donationAmount });
 
-            // With 1x scale, tokens = donation amount
             expect(await token.balanceOf(donor1.address)).to.equal(donationAmount);
         });
 
@@ -244,7 +240,8 @@ describe("CrowdFunding - Comprehensive Tests", () => {
             // Donate to meet goal
             await campaign.connect(donor1).giveDonationToCause({ value: ethers.parseEther("10") });
 
-            // Owner ends campaign early
+            // Owner ends campaign early (must wait minimum run time)
+            await time.increase(7 * 24 * 60 * 60);
             await campaign.connect(campaignOwner).endCampaign();
 
             await expect(
@@ -365,7 +362,7 @@ describe("CrowdFunding - Comprehensive Tests", () => {
 
             await expect(
                 campaign.connect(campaignOwner).createNewMilestone("")
-            ).to.be.revertedWith("Empty milestone CID");
+            ).to.be.revertedWithCustomError(campaign, "EmptyMilestoneCID");
         });
 
         it("Should revert when creating milestone while one is pending", async () => {
@@ -516,7 +513,7 @@ describe("CrowdFunding - Comprehensive Tests", () => {
 
             await expect(
                 campaign.connect(donor1).voteOnMilestone(true)
-            ).to.be.revertedWith("No milestone exists");
+            ).to.be.revertedWithCustomError(campaign, "NoMilestoneExists");
         });
 
         it("Should revert when voting after period elapsed", async () => {
@@ -736,7 +733,7 @@ describe("CrowdFunding - Comprehensive Tests", () => {
             await campaign.connect(campaignOwner).withdrawMilestone();
 
             const [, , , approvedMilestones] = await campaign.getCampaignStats();
-            expect(approvedMilestones).to.equal(2);
+            expect(approvedMilestones).to.equal(1); // Zero votes with donors present → declined (H-1 fix)
         });
 
         it("Should withdraw 2/3 of remaining balance on second milestone", async () => {
@@ -916,7 +913,7 @@ describe("CrowdFunding - Comprehensive Tests", () => {
             // After owner withdrew ~7.77 ETH, contract has ~2.23 ETH left
             // But donor entitled to 1/3 of original (3.33 ETH) - insufficient balance
             await expect(campaign.connect(donor1).retrieveDonatedAmount())
-                .to.be.revertedWith("Insufficient contract balance");
+                .to.be.revertedWithCustomError(campaign, "InsufficientContractBalance");
         });
 
         it("Should burn tokens on withdrawal", async () => {
@@ -1025,7 +1022,7 @@ describe("CrowdFunding - Comprehensive Tests", () => {
 
             await expect(
                 campaign.connect(campaignOwner).setVotingPeriod(0)
-            ).to.be.revertedWith("Voting period must be 14-90 days");
+            ).to.be.revertedWithCustomError(campaign, "InvalidVotingPeriod");
         });
 
         it("Should revert when setting voting period above 90", async () => {
@@ -1033,7 +1030,7 @@ describe("CrowdFunding - Comprehensive Tests", () => {
 
             await expect(
                 campaign.connect(campaignOwner).setVotingPeriod(91)
-            ).to.be.revertedWith("Voting period must be 14-90 days");
+            ).to.be.revertedWithCustomError(campaign, "InvalidVotingPeriod");
         });
 
         it("Should revert when non-owner sets voting period", async () => {
@@ -1055,7 +1052,7 @@ describe("CrowdFunding - Comprehensive Tests", () => {
 
             await expect(
                 campaign.connect(campaignOwner).setVotingPeriod(21)
-            ).to.be.revertedWith("Cannot change after campaign ends");
+            ).to.be.revertedWithCustomError(campaign, "VotingPeriodChangeNotAllowed");
         });
     });
 
@@ -1079,9 +1076,10 @@ describe("CrowdFunding - Comprehensive Tests", () => {
             // Should fail when non-owner tries to end early
             await expect(
                 campaign.connect(donor1).endCampaign()
-            ).to.be.revertedWith("Only owner can end campaign early");
+            ).to.be.revertedWithCustomError(campaign, "OnlyOwnerCanEndEarly");
 
-            // Should succeed when owner ends early even without meeting goal
+            // Should succeed when owner ends early after minimum run time
+            await time.increase(7 * 24 * 60 * 60);
             await expect(
                 campaign.connect(campaignOwner).endCampaign()
             ).to.emit(campaign, "CampaignEnded");

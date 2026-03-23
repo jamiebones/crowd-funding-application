@@ -243,7 +243,7 @@ describe("CrowdFundingFactory - Comprehensive Tests", () => {
                     validParams.duration,
                     { value: fundingFee }
                 )
-            ).to.be.revertedWith("Empty contract details ID");
+            ).to.be.revertedWithCustomError(factory, "EmptyContractDetailsId");
         });
         it("Should revert with empty title", async () => {
             const { factory, user1 } = await loadFixture(deployFactoryFixture);
@@ -258,7 +258,7 @@ describe("CrowdFundingFactory - Comprehensive Tests", () => {
                     validParams.duration,
                     { value: fundingFee }
                 )
-            ).to.be.revertedWith("Empty title");
+            ).to.be.revertedWithCustomError(factory, "EmptyTitle");
         });
 
         it("Should revert with zero target amount", async () => {
@@ -274,7 +274,7 @@ describe("CrowdFundingFactory - Comprehensive Tests", () => {
                     validParams.duration,
                     { value: fundingFee }
                 )
-            ).to.be.revertedWith("Goal must be greater than 0");
+            ).to.be.revertedWithCustomError(factory, "InvalidGoal");
         });
 
         it("Should revert with zero duration", async () => {
@@ -290,7 +290,7 @@ describe("CrowdFundingFactory - Comprehensive Tests", () => {
                     0,
                     { value: fundingFee }
                 )
-            ).to.be.revertedWith("Duration must be greater than 0");
+            ).to.be.revertedWithCustomError(factory, "InvalidDuration");
         });
 
         it("Should revert with invalid category", async () => {
@@ -437,19 +437,12 @@ describe("CrowdFundingFactory - Comprehensive Tests", () => {
             expect(await factory.getFundingFee()).to.equal(ethers.parseEther("1"));
         });
 
-        it("Should allow setting fee to zero", async () => {
+        it("Should revert when setting fee to zero", async () => {
             const { factory, owner } = await loadFixture(deployFactoryFixture);
 
-            // First set to non-zero
-            const oldFee = ethers.parseEther("0.5");
-            await factory.connect(owner).setFundingFee(oldFee);
-
-            // Then set back to zero
-            await expect(factory.connect(owner).setFundingFee(0))
-                .to.emit(factory, "FundingFeeUpdated")
-                .withArgs(oldFee, 0);
-
-            expect(await factory.getFundingFee()).to.equal(0);
+            await expect(
+                factory.connect(owner).setFundingFee(0)
+            ).to.be.revertedWithCustomError(factory, "InvalidFee");
         });
 
         it("Should accumulate fees from multiple campaign creations", async () => {

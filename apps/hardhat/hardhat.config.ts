@@ -4,7 +4,7 @@ import { HardhatUserConfig } from "hardhat/config";
 import "dotenv/config";
 import fs from "fs";
 import path from "path";
-import {Wallet} from "ethers";
+import { Wallet, HDNodeWallet } from "ethers";
 
 
 
@@ -26,63 +26,64 @@ const GANACHE_ACCOUNT_PRIVATE_KEY = "0x8a2ad2e6cac368f838fe2dcbd45e076bf96d9c938
 
 // Development mode check (skip validation for local/hardhat networks)
 const isDevelopment = process.env.NODE_ENV === "development" ||
-	process.argv.includes("test") ||
-	process.argv.includes("coverage") ||
-	process.argv.includes("compile") ||
-	process.argv.includes("--network hardhat") ||
-	process.argv.includes("--network localhost");
+    process.argv.includes("test") ||
+    process.argv.includes("coverage") ||
+    process.argv.includes("compile") ||
+    process.argv.includes("--network hardhat") ||
+    process.argv.includes("--network localhost");
 
 // Validate environment variables only when deploying to real networks
 if (!isDevelopment) {
-	const networkArg = process.argv.find(arg => arg.startsWith("--network"));
-	const isRealNetwork = networkArg && !networkArg.includes("hardhat") && !networkArg.includes("localhost");
+    const networkArg = process.argv.find(arg => arg.startsWith("--network"));
+    const isRealNetwork = networkArg && !networkArg.includes("hardhat") && !networkArg.includes("localhost");
 
-	if (isRealNetwork) {
-		if (!ETHERSCAN_API_KEY) {
-			console.warn("⚠️  Warning: ETHERSCAN_API_KEY is not configured. Contract verification will fail.");
-		}
+    if (isRealNetwork) {
+        if (!ETHERSCAN_API_KEY) {
+            console.warn("⚠️  Warning: ETHERSCAN_API_KEY is not configured. Contract verification will fail.");
+        }
 
-		if (!PRIVATE_KEY) {
-			throw new Error("❌ PRIVATE_KEY is not configured. Please add it to your .env file.");
-		}
+        if (!PRIVATE_KEY) {
+            throw new Error("❌ PRIVATE_KEY is not configured. Please add it to your .env file.");
+        }
 
-		if (networkArg.includes("rsk") && (!RSK_MAINNET_RPC_URL && !RSK_TESTNET_RPC_URL)) {
-			throw new Error("❌ RSK RPC URLs are not configured. Please add them to your .env file.");
-		}
-	}
+        if (networkArg.includes("rsk") && (!RSK_MAINNET_RPC_URL && !RSK_TESTNET_RPC_URL)) {
+            throw new Error("❌ RSK RPC URLs are not configured. Please add them to your .env file.");
+        }
+    }
 }
 
 
 
-function loadWalletFromKeystore() {
+function loadWalletFromKeystore(): Wallet | HDNodeWallet | null {
+    if (isDevelopment) return null;
     const keystorePath = path.join(__dirname, "keystore");
     const files = fs.readdirSync(keystorePath).filter(f => f.endsWith(".json"));
     if (files.length === 0) throw new Error("No keystore file found in keystore/");
     const json = fs.readFileSync(path.join(keystorePath, files[0]), "utf8");
     const password = process.env.KEY_PASSWORD;
     if (!password) throw new Error("Set KEY_PASSWORD in .env");
-    const wallet = Wallet.fromEncryptedJsonSync(json, password);
-    return wallet;
+    const w = Wallet.fromEncryptedJsonSync(json, password);
+    return w;
 }
 
 const wallet = loadWalletFromKeystore();
 
 // Hardhat configuration
 const config: HardhatUserConfig = {
-	 solidity: {
+    solidity: {
         version: "0.8.24",
         settings: {
             optimizer: {
                 enabled: true,
                 runs: 800, // Increased from 200 - optimizes for runtime gas efficiency
             },
-            
+
             viaIR: true,
         },
     },
-	defaultNetwork: "hardhat",
+    defaultNetwork: "hardhat",
 
-	   networks: {
+    networks: {
         hardhat: {
             chainId: 31337,
             gas: "auto",
@@ -103,28 +104,28 @@ const config: HardhatUserConfig = {
         },
         polygonAmoy: {
             url: process.env.POLYGON_AMOY_RPC_URL || "https://rpc-amoy.polygon.technology",
-            accounts: wallet.privateKey ? [wallet.privateKey] : [],
+            accounts: wallet?.privateKey ? [wallet.privateKey] : [],
             chainId: 80002,
             gasPrice: 35000000000, // 35 gwei
             gas: 6000000,
         },
         polygon: {
             url: process.env.POLYGON_RPC_URL || "https://polygon-rpc.com",
-            accounts: wallet.privateKey ? [wallet.privateKey] : [],
+            accounts: wallet?.privateKey ? [wallet.privateKey] : [],
             chainId: 137,
             gasPrice: 200000000000, // 200 gwei (adjust based on network conditions)
             gas: 6000000,
         },
         bscTestnet: {
             url: process.env.BSC_TESTNET_RPC_URL || "https://data-seed-prebsc-1-s1.binance.org:8545/",
-            accounts: wallet.privateKey ? [wallet.privateKey] : [],
+            accounts: wallet?.privateKey ? [wallet.privateKey] : [],
             chainId: 97,
             gasPrice: 10000000000, // 10 gwei
             gas: 6000000,
         },
         bsc: {
             url: process.env.BSC_MAINNET_RPC_URL || "https://bsc-dataseed1.binance.org/",
-            accounts: wallet.privateKey ? [wallet.privateKey] : [],
+            accounts: wallet?.privateKey ? [wallet.privateKey] : [],
             chainId: 56,
             gasPrice: 5000000000, // 5 gwei
             gas: 6000000,
@@ -159,21 +160,21 @@ const config: HardhatUserConfig = {
             }
         ]
     },
-	paths: {
-		sources: "./contracts",
-		tests: "./test",
-		cache: "./cache",
-		artifacts: "./artifacts",
-	},
+    paths: {
+        sources: "./contracts",
+        tests: "./test",
+        cache: "./cache",
+        artifacts: "./artifacts",
+    },
 
-	typechain: {
-		outDir: "typechain-types",
-		target: "ethers-v6",
-	},
+    typechain: {
+        outDir: "typechain-types",
+        target: "ethers-v6",
+    },
 
-	mocha: {
-		timeout: 120000,
-	},
+    mocha: {
+        timeout: 120000,
+    },
 };
 
 export default config;

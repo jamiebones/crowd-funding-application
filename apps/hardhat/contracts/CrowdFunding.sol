@@ -3,7 +3,6 @@ pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import "./CrowdFundingFactory.sol";
 import "./CrowdFundingToken.sol";
 
 /**
@@ -44,6 +43,21 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     error CampaignHasEnded();
     error FundingGoalNotMet();
     error CampaignAlreadyEnded();
+    error OnlyFactoryCanInitialize();
+    error InvalidFactoryAddress();
+    error InvalidTokenAddress();
+    error InvalidOwnerAddress();
+    error InvalidGoalAmount();
+    error InvalidDuration();
+    error EmptyMilestoneCID();
+    error InsufficientContractBalance();
+    error NoMilestoneExists();
+    error InvalidMilestoneState();
+    error CampaignMinimumPeriodNotMet();
+    error OnlyOwnerCanEndEarly();
+    error InvalidVotingPeriod();
+    error VotingPeriodChangeNotAllowed();
+    error ExceedsAbsoluteMaxDuration();
 
     // Events
     event MilestoneCreated(
@@ -57,13 +71,6 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         address indexed donor,
         uint256 amount,
         address indexed project,
-        uint256 indexed date
-    );
-
-    event MilestoneVoted(
-        address indexed voter,
-        address indexed project,
-        bool vote,
         uint256 indexed date
     );
 
@@ -116,13 +123,20 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     uint256 private amountRecalledByDonor;
     uint256 constant baseNumber = 10 ** 18;
     uint256 constant withdrawalTaxRate = 10; // Fixed 10% tax on early donor withdrawals
+    uint256 constant MINIMUM_RUN_TIME = 7 days; // minimum campaign lifetime before owner can end early
+    uint256 constant MAX_MILESTONE_ATTEMPTS = 9; // cap total milestone creation attempts
+    uint256 constant QUORUM_NUMERATOR = 10; // 10% quorum required
+    uint256 constant QUORUM_DENOMINATOR = 100;
     uint256 public votingPeriodDays; // Configurable voting period
     CrowdFundingToken public donationToken;
-    CrowdFundingFactory private factoryContract;
 
     mapping(address => uint256) public donors;
-    mapping(address => uint256) public donorScale; // Stores the donation scale at time of donation
     mapping(uint256 => Milestone) public milestones;
+    mapping(address => uint256) private donorTokensMinted; //exact tokens minted per donor
+    uint256 private accountedBalance; // ETH balance accounted for in contract state
+    uint256 private campaignStartTime; // timestamp when campaign was initialised
+    uint256 private absoluteMaxDuration; // hard ceiling for campaign duration
+    uint256 private milestoneAttempts; // total milestone creation count (including declined)
 
     enum MilestoneStatus {
         Default,
@@ -166,15 +180,13 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         address _donationTokenAddress,
         address _owner
     ) external initializer {
-        require(msg.sender == _factoryAddress, "Only factory can initialize");
-        require(_factoryAddress != address(0), "Invalid factory address");
-        require(_donationTokenAddress != address(0), "Invalid token address");
-        require(_owner != address(0), "Invalid owner address");
-        require(_amount >= 0.01 ether, "Minimum goal is 0.01 ETH");
-        require(
-            _duration >= 1 days && _duration <= 365 days,
-            "Duration must be 1-365 days"
-        );
+        if (msg.sender != _factoryAddress) revert OnlyFactoryCanInitialize();
+        if (_factoryAddress == address(0)) revert InvalidFactoryAddress();
+        if (_donationTokenAddress == address(0)) revert InvalidTokenAddress();
+        if (_owner == address(0)) revert InvalidOwnerAddress();
+        if (_amount < 0.01 ether) revert InvalidGoalAmount();
+        if (_duration < 1 days || _duration > 365 days)
+            revert InvalidDuration();
 
         contractDetailsId = _contractDetailsId;
         title = _title;
@@ -184,10 +196,11 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         factoryContractAddress = _factoryAddress;
         campaignOwner = payable(_owner);
         donationToken = CrowdFundingToken(_donationTokenAddress);
-        factoryContract = CrowdFundingFactory(_factoryAddress);
 
         // Set default configurable parameters
         votingPeriodDays = 14; // 14 days default
+        campaignStartTime = block.timestamp;
+        absoluteMaxDuration = block.timestamp + _duration + 180 days;
     }
 
     /// @notice Allows users to donate funds to the campaign
@@ -211,34 +224,18 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
             revert InsufficientFunds();
         }
 
-        // Get donation scale from factory at time of donation
-        uint256 currentScale = factoryContract.getDonationScale();
-
         // Update donor statistics
         if (donors[msg.sender] == 0) {
             numberOfDonors++;
-            // Store the scale for first-time donors
-            donorScale[msg.sender] = currentScale;
-        } else {
-            // For existing donors, use weighted average of scales
-            // This ensures fair token calculation across multiple donations at different scales
-            uint256 existingDonation = donors[msg.sender];
-            uint256 existingScale = donorScale[msg.sender];
-            uint256 totalDonation = existingDonation + donationAmount;
-
-            // Weighted average: (old_amount * old_scale + new_amount * new_scale) / total_amount
-            donorScale[msg.sender] =
-                ((existingDonation * existingScale) +
-                    (donationAmount * currentScale)) /
-                totalDonation;
         }
 
         donors[msg.sender] += donationAmount;
         amountDonated += donationAmount;
+        accountedBalance += donationAmount;
 
-        // Mint tokens using current scale
-        uint256 tokensToMint = donationAmount * currentScale;
-        donationToken.mint(msg.sender, tokensToMint);
+        // Mint tokens 1:1 with donation amount
+        donationToken.mint(msg.sender, donationAmount);
+        donorTokensMinted[msg.sender] += donationAmount;
 
         emit DonationReceived(
             msg.sender,
@@ -251,7 +248,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     function createNewMilestone(
         string memory milestoneCID
     ) external onlycampaignOwner(msg.sender) nonReentrant {
-        require(bytes(milestoneCID).length > 0, "Empty milestone CID");
+        if (bytes(milestoneCID).length == 0) revert EmptyMilestoneCID();
         // Check milestone constraints
         if (milestones[milestoneCounter].status == MilestoneStatus.Pending) {
             revert YouHaveAPendingMileStone();
@@ -259,6 +256,11 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         if (numberOfWithdrawal >= 3) {
             revert TheMaximumMilestoneHaveBeenCreated();
         }
+        if (milestoneAttempts >= MAX_MILESTONE_ATTEMPTS) {
+            //what does the contract do when the maximum number of milestones have been created? Does it just prevent new milestones or does it also end the campaign?
+            revert TheMaximumMilestoneHaveBeenCreated();
+        }
+        milestoneAttempts++;
         // Create new milestone
         uint256 newMilestoneId = milestoneCounter + 1;
         Milestone storage newMilestone = milestones[newMilestoneId];
@@ -284,12 +286,12 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     }
 
     /// @notice Allows donors to withdraw their donations with a withdrawal fee
-    /// @dev Implements checks-effects-interactions pattern and includes withdrawal penalties based on milestone progress
+    /// @dev Implements withdrawal penalties based on milestone progress
     function retrieveDonatedAmount() external nonReentrant {
         // Cache state variables
         uint256 userDonation = donors[msg.sender];
         uint256 currentApprovedMilestones = approvedMilestone;
-        uint256 contractBal = address(this).balance;
+        uint256 contractBal = accountedBalance; // contract balance
 
         // Input validation
         if (userDonation == 0) {
@@ -335,7 +337,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
             // 33.33% return
             donationDivider = baseNumber / 3;
         } else {
-            revert("Invalid milestone state");
+            revert InvalidMilestoneState();
         }
 
         // Calculate amounts with tax
@@ -345,17 +347,10 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
 
         //Verify contract has sufficient balance for both transfers
 
-        require(
-            contractBal >= (userAmount + taxAmount),
-            "Insufficient contract balance"
-        );
-
-        require(
-            factoryContractAddress != address(0),
-            "Invalid factory address"
-        );
-
-        // Update state (before external calls)
+        if (contractBal < (userAmount + taxAmount))
+            revert InsufficientContractBalance();
+        if (factoryContractAddress == address(0))
+            revert InvalidFactoryAddress();
         donors[msg.sender] = 0;
         numberOfDonors--;
         amountRecalledByDonor += userDonation; // Track actual donation amount
@@ -363,22 +358,20 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         // Decrease total donations when donor withdraws
         // This prevents accounting issues and reflects actual available funds
         amountDonated -= userDonation;
+        accountedBalance -= withdrawalBase; //keep accounted balance in sync
 
-        // Burn tokens using the donor's stored scale (same scale used when minting)
-        uint256 userScale = donorScale[msg.sender];
-        uint256 tokensToBurn = userDonation * userScale;
+        // burn exact tokens minted
+        uint256 tokensToBurn = donorTokensMinted[msg.sender];
         donationToken.burnTokens(tokensToBurn, msg.sender);
 
-        // Clear donor's scale mapping
-        donorScale[msg.sender] = 0;
+        // Clear donor's records
+        donorTokensMinted[msg.sender] = 0;
 
-        //Transfer user amount first
         (bool successUser, ) = payable(msg.sender).call{value: userAmount}("");
         if (!successUser) {
             revert WithdrawalFailed(userAmount);
         }
 
-        //Only attempt tax transfer if there's a tax amount
         if (taxAmount > 0) {
             (bool successTax, ) = payable(factoryContractAddress).call{
                 value: taxAmount
@@ -402,9 +395,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     /// @param support True for supporting the milestone, false for opposing
     function voteOnMilestone(bool support) external nonReentrant {
         // Validate milestone exists
-        if (milestoneCounter == 0) {
-            revert("No milestone exists");
-        }
+        if (milestoneCounter == 0) revert NoMilestoneExists();
 
         Milestone storage currentMilestone = milestones[milestoneCounter];
 
@@ -459,19 +450,25 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         onlycampaignOwner(msg.sender)
     {
         uint256 currentWithdrawals = numberOfWithdrawal;
-        uint256 currentBalance = address(this).balance;
+        uint256 currentBalance = accountedBalance;
         uint256 currentMilestoneCount = milestoneCounter;
         Milestone storage milestone = milestones[currentMilestoneCount];
-
-        // Early validation checks
         if (currentWithdrawals >= 3) {
             revert MaximumNumberofWithdrawalExceeded();
+        }
+
+        if (amountDonated == 0) {
+            revert FundingGoalNotMet();
         }
 
         // Allow withdrawal if campaign has ended (either by duration or owner ending early)
         if (!campaignEnded) {
             revert CampaignStillRunning();
         }
+
+        // Enforce minimum campaign run time before any milestone withdrawal
+        if (block.timestamp < campaignStartTime + MINIMUM_RUN_TIME)
+            revert CampaignMinimumPeriodNotMet();
 
         // Handle first milestone withdrawal (special case)
         if (currentWithdrawals == 0 && currentMilestoneCount == 1) {
@@ -486,6 +483,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
 
             // Calculate first withdrawal amount (1/3 of balance)
             uint256 amountToWithdraw = currentBalance / 3;
+            accountedBalance -= amountToWithdraw; // keep accounted balance in sync
 
             emit MilestoneStatusUpdated(
                 address(this),
@@ -513,13 +511,21 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         uint256 againstVotes = milestone.againstVote;
         uint256 totalVotes = supportVotes + againstVotes;
 
-        // Handle no-vote case or successful vote case
+        //Proper quorum + supermajority check
         bool isApproved;
-        if (totalVotes == 0) {
+        if (amountDonated == 0) {
+            // All donors have withdrawn; no participation possible — approve
             isApproved = true;
+        } else if (totalVotes == 0) {
+            // Donors exist but nobody voted — treat as no-confidence
+            isApproved = false;
         } else {
-            // Fixed: Check if support votes >= 2/3 of total votes (proper precision)
-            isApproved = (supportVotes * 3) >= (totalVotes * 2);
+            // Quorum: at least QUORUM_NUMERATOR% of amountDonated must have participated
+            bool hasQuorum = (totalVotes * QUORUM_DENOMINATOR) >=
+                (amountDonated * QUORUM_NUMERATOR);
+            // Supermajority: support votes must be >= 2/3 of total votes
+            bool hasSupport = (supportVotes * 3) >= (totalVotes * 2);
+            isApproved = hasQuorum && hasSupport;
         }
 
         if (!isApproved) {
@@ -556,6 +562,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         if (currentWithdrawals == 1) {
             // Second withdrawal: 2/3 of remaining balance (optimized)
             withdrawalAmount = (currentBalance * 2) / 3;
+            accountedBalance -= withdrawalAmount; // keep accounted balance in sync
         } else {
             // Final withdrawal: Calculate tax on net donations
             // amountDonated already reflects withdrawals, so don't subtract amountRecalledByDonor again
@@ -563,6 +570,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
             uint256 netDonations = amountDonated;
             taxAmount = netDonations / 100; // 1% tax on net donations
             withdrawalAmount = currentBalance - taxAmount;
+            accountedBalance = 0; // entire balance drained
             campaignEnded = true;
             emit CampaignEnded(address(this), block.timestamp);
 
@@ -601,11 +609,10 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
             return;
         }
 
-        // Allow owner to end early at any time
-        require(
-            msg.sender == campaignOwner,
-            "Only owner can end campaign early"
-        );
+        // Allow owner to end early after minimum run time
+        if (msg.sender != campaignOwner) revert OnlyOwnerCanEndEarly();
+        if (block.timestamp < campaignStartTime + MINIMUM_RUN_TIME)
+            revert CampaignMinimumPeriodNotMet();
 
         campaignEnded = true;
         emit CampaignEnded(address(this), block.timestamp);
@@ -616,11 +623,8 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     function setVotingPeriod(
         uint256 newDays
     ) external onlycampaignOwner(msg.sender) {
-        require(
-            newDays > 13 && newDays <= 90,
-            "Voting period must be 14-90 days"
-        );
-        require(!campaignEnded, "Cannot change after campaign ends");
+        if (newDays <= 13 || newDays > 90) revert InvalidVotingPeriod();
+        if (campaignEnded) revert VotingPeriodChangeNotAllowed();
         votingPeriodDays = newDays;
     }
 
@@ -630,12 +634,8 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         if (newPeriod <= campaignDuration) {
             revert NewDurationSmallerThanPreviousDuration();
         }
-        // Limit maximum extension to prevent indefinite locking
-        uint256 maxAllowedDuration = block.timestamp + 365 days;
-        require(
-            newPeriod <= maxAllowedDuration,
-            "Cannot extend beyond 1 year from now"
-        );
+        if (newPeriod > absoluteMaxDuration)
+            revert ExceedsAbsoluteMaxDuration();
         campaignDuration = newPeriod;
     }
 
@@ -686,6 +686,14 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
 
     function getWithdrawalTaxRate() public pure returns (uint256) {
         return withdrawalTaxRate;
+    }
+
+    function getAccountedBalance() public view returns (uint256) {
+        return accountedBalance;
+    }
+
+    function getDonorTokensMinted(address donor) public view returns (uint256) {
+        return donorTokensMinted[donor];
     }
 
     receive() external payable {}

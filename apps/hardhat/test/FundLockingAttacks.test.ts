@@ -274,15 +274,14 @@ describe("🔒 Fund Locking Attack Vectors", () => {
             console.log("\n📊 Attempting milestone withdrawal with 0 balance");
             await campaign.connect(campaignOwner).createNewMilestone("QmM1");
 
-            const balBefore = await ethers.provider.getBalance(campaignOwner.address);
-            await campaign.connect(campaignOwner).withdrawMilestone();
-            const balAfter = await ethers.provider.getBalance(campaignOwner.address);
-
-            console.log("  Gas cost:", ethers.formatEther(balBefore - balAfter), "ETH");
+            // Contract now reverts with FundingGoalNotMet when amountDonated == 0
+            await expect(
+                campaign.connect(campaignOwner).withdrawMilestone()
+            ).to.be.revertedWithCustomError(campaign, "FundingGoalNotMet");
 
             console.log("\n✅ RESULT: Zero balance handled gracefully");
-            console.log("  • No revert on zero withdrawal");
-            console.log("  • State updated correctly");
+            console.log("  • Correctly reverts with FundingGoalNotMet");
+            console.log("  • Owner cannot withdraw from unfunded campaign");
         });
 
         it("Should verify reentrancy protection on all fund-moving functions", async () => {
