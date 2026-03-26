@@ -21,9 +21,6 @@ const PRIVATE_KEY = process.env.PRIVATE_KEY || "";
 const BSCSCAN_API_KEY = process.env.BSCSCAN_API_KEY || "";
 const ETHERSCAN_API_KEY = process.env.ETHERSCAN_API_KEY || "";
 
-// Ganache test account (only for local development)
-const GANACHE_ACCOUNT_PRIVATE_KEY = "0x8a2ad2e6cac368f838fe2dcbd45e076bf96d9c938a2bd708d7ae662a33b6ea53";
-
 // Development mode check (skip validation for local/hardhat networks)
 const isDevelopment = process.env.NODE_ENV === "development" ||
     process.argv.includes("test") ||
@@ -86,8 +83,10 @@ const config: HardhatUserConfig = {
     networks: {
         hardhat: {
             chainId: 31337,
+            hardfork: "cancun", // BSC doesn't follow Fusaka; avoids EIP-7825 16M per-tx gas cap
             gas: "auto",
             gasPrice: "auto",
+            blockGasLimit: 50_000_000, // raised for gas-benchmark tests (200-voter batch needs ~23M)
             accounts: {
                 mnemonic: process.env.MNEMONIC || "test test test test test test test test test test test junk",
                 count: 20,

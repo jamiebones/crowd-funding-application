@@ -58,6 +58,8 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     error InvalidVotingPeriod();
     error VotingPeriodChangeNotAllowed();
     error ExceedsAbsoluteMaxDuration();
+    error ArrayLengthMismatch();
+    error BatchTooLarge();
 
     // Events
     event MilestoneCreated(
@@ -106,6 +108,12 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         string milestoneCID
     );
 
+    event OffchainVotesSubmitted(
+        uint256 indexed milestoneId,
+        uint256 votesAccepted,
+        uint256 votesRejected
+    );
+
     // State variables
     bool public campaignEnded;
     address payable private campaignOwner;
@@ -125,8 +133,13 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     uint256 constant withdrawalTaxRate = 10; // Fixed 10% tax on early donor withdrawals
     uint256 constant MINIMUM_RUN_TIME = 7 days; // minimum campaign lifetime before owner can end early
     uint256 constant MAX_MILESTONE_ATTEMPTS = 9; // cap total milestone creation attempts
-    uint256 constant QUORUM_NUMERATOR = 10; // 10% quorum required
-    uint256 constant QUORUM_DENOMINATOR = 100;
+    // EIP-712 typed-data hashes (computed at compile time from string literals)
+    bytes32 private constant DOMAIN_TYPEHASH =
+        keccak256(
+            "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
+        );
+    bytes32 private constant VOTE_TYPEHASH =
+        keccak256("Vote(uint256 milestoneId,bool support)");
     uint256 public votingPeriodDays; // Configurable voting period
     CrowdFundingToken public donationToken;
 
@@ -137,6 +150,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
     uint256 private campaignStartTime; // timestamp when campaign was initialised
     uint256 private absoluteMaxDuration; // hard ceiling for campaign duration
     uint256 private milestoneAttempts; // total milestone creation count (including declined)
+    bytes32 private _domainSeparator; // EIP-712 domain separator, computed once in initialize()
 
     enum MilestoneStatus {
         Default,
@@ -201,6 +215,17 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         votingPeriodDays = 14; // 14 days default
         campaignStartTime = block.timestamp;
         absoluteMaxDuration = block.timestamp + _duration + 180 days;
+
+        // EIP-712 domain separator — bound to this clone's address and chainId
+        _domainSeparator = keccak256(
+            abi.encode(
+                DOMAIN_TYPEHASH,
+                keccak256("CrowdFunding"),
+                keccak256("1"),
+                block.chainid,
+                address(this)
+            )
+        );
     }
 
     /// @notice Allows users to donate funds to the campaign
@@ -236,7 +261,7 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         // Mint tokens 1:1 with donation amount
         donationToken.mint(msg.sender, donationAmount);
         donorTokensMinted[msg.sender] += donationAmount;
-
+        
         emit DonationReceived(
             msg.sender,
             donationAmount,
@@ -347,10 +372,9 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
 
         //Verify contract has sufficient balance for both transfers
 
-        if (contractBal < (userAmount + taxAmount))
+        if (contractBal < (userAmount + taxAmount)){
             revert InsufficientContractBalance();
-        if (factoryContractAddress == address(0))
-            revert InvalidFactoryAddress();
+        }
         donors[msg.sender] = 0;
         numberOfDonors--;
         amountRecalledByDonor += userDonation; // Track actual donation amount
@@ -444,6 +468,112 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         );
     }
 
+    /// @notice Submit a batch of EIP-712 offchain-signed votes for a milestone
+    /// @dev Any caller may submit. Entries with invalid signatures, non-donors, or
+    ///      duplicate voters are silently skipped; the rest of the batch is processed.
+    /// @param milestoneId  ID of the milestone being voted on
+    /// @param voters       Claimed signer addresses; must match ecrecover output
+    /// @param voteSupports Vote direction per voter (true = support, false = against)
+    /// @param vs           Signature v components
+    /// @param rs           Signature r components
+    /// @param ss           Signature s components
+    function submitVoteBatch(
+        uint256 milestoneId,
+        address[] calldata voters,
+        bool[] calldata voteSupports,
+        uint8[] calldata vs,
+        bytes32[] calldata rs,
+        bytes32[] calldata ss
+    ) external nonReentrant {
+        uint256 len = voters.length;
+        if (
+            len != voteSupports.length ||
+            len != vs.length ||
+            len != rs.length ||
+            len != ss.length
+        ) revert ArrayLengthMismatch();
+        if (len > 200) revert BatchTooLarge();
+        if (milestoneId == 0 || milestoneId > milestoneCounter)
+            revert NoMilestoneExists();
+
+        Milestone storage milestone = milestones[milestoneId];
+
+        if (milestone.status != MilestoneStatus.Pending)
+            revert CanNotVoteOnMileStone(msg.sender);
+        if (block.timestamp > milestone.votingPeriod)
+            revert MileStoneVotingHasElapsed();
+
+        bytes32 domainSep = _domainSeparator;
+        uint256 accepted;
+        uint256 rejected;
+
+        for (uint256 i = 0; i < len;) {
+            address voter = voters[i];
+            bool support = voteSupports[i];
+
+            // Reconstruct the EIP-712 digest the signer would have signed
+            bytes32 structHash = keccak256(
+                abi.encode(VOTE_TYPEHASH, milestoneId, support)
+            );
+            bytes32 digest = keccak256(
+                abi.encodePacked("\x19\x01", domainSep, structHash)
+            );
+            address recovered = ecrecover(digest, vs[i], rs[i], ss[i]);
+
+            // Signature does not match claimed voter — skip
+            if (recovered == address(0) || recovered != voter) {
+                unchecked {
+                    ++i;
+                    ++rejected;
+                }
+                continue;
+            }
+            // Signer is not a donor — skip
+            if (donors[voter] == 0) {
+                unchecked {
+                    ++i;
+                    ++rejected;
+                }
+                continue;
+            }
+            // Already voted (onchain or earlier in this batch) — skip
+            if (milestone.hasVoted[voter]) {
+                unchecked {
+                    ++i;
+                    ++rejected;
+                }
+                continue;
+            }
+
+            uint256 weight = donors[voter];
+            milestone.hasVoted[voter] = true;
+            milestone.voterSnapshot[voter] = weight;
+            milestone.voteDirection[voter] = support;
+
+            if (support) {
+                milestone.supportVote += weight;
+            } else {
+                milestone.againstVote += weight;
+            }
+
+            emit VotedOnMilestone(
+                voter,
+                address(this),
+                support,
+                weight,
+                block.timestamp,
+                milestone.milestoneCID
+            );
+
+            unchecked {
+                ++i;
+                ++accepted;
+            }
+        }
+
+        emit OffchainVotesSubmitted(milestoneId, accepted, rejected);
+    }
+
     function withdrawMilestone()
         external
         nonReentrant
@@ -476,7 +606,6 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
             milestone.status = MilestoneStatus.Approved;
 
             unchecked {
-                // These additions cannot overflow
                 approvedMilestone++;
                 numberOfWithdrawal = 1;
             }
@@ -511,21 +640,15 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         uint256 againstVotes = milestone.againstVote;
         uint256 totalVotes = supportVotes + againstVotes;
 
-        //Proper quorum + supermajority check
+        // No votes after the voting period → milestone passes automatically.
+        // If votes were cast, support must reach a 2/3 supermajority.
         bool isApproved;
-        if (amountDonated == 0) {
-            // All donors have withdrawn; no participation possible — approve
+        if (totalVotes == 0) {
+            // Nobody voted (covers the all-donors-withdrawn case too) — milestone passes
             isApproved = true;
-        } else if (totalVotes == 0) {
-            // Donors exist but nobody voted — treat as no-confidence
-            isApproved = false;
         } else {
-            // Quorum: at least QUORUM_NUMERATOR% of amountDonated must have participated
-            bool hasQuorum = (totalVotes * QUORUM_DENOMINATOR) >=
-                (amountDonated * QUORUM_NUMERATOR);
             // Supermajority: support votes must be >= 2/3 of total votes
-            bool hasSupport = (supportVotes * 3) >= (totalVotes * 2);
-            isApproved = hasQuorum && hasSupport;
+            isApproved = (supportVotes * 3) >= (totalVotes * 2);
         }
 
         if (!isApproved) {
@@ -560,8 +683,12 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
         uint256 taxAmount;
 
         if (currentWithdrawals == 1) {
-            // Second withdrawal: 2/3 of remaining balance (optimized)
-            withdrawalAmount = (currentBalance * 2) / 3;
+            // Reserve amountDonated/3 as a floor so every remaining donor can still
+            // claim their proportional 1/3 refund. Owner takes everything above that.
+            uint256 donorReserve = amountDonated / 3;
+            withdrawalAmount = currentBalance > donorReserve
+                ? currentBalance - donorReserve
+                : 0;
             accountedBalance -= withdrawalAmount; // keep accounted balance in sync
         } else {
             // Final withdrawal: Calculate tax on net donations
@@ -694,6 +821,21 @@ contract CrowdFunding is Initializable, ReentrancyGuard {
 
     function getDonorTokensMinted(address donor) public view returns (uint256) {
         return donorTokensMinted[donor];
+    }
+
+    /// @notice Returns the EIP-712 domain separator for this campaign clone
+    function getDomainSeparator() external view returns (bytes32) {
+        return _domainSeparator;
+    }
+
+    /// @notice Sweeps ETH sent directly to this contract (not via giveDonationToCause)
+    /// to the factory. Such ETH is not tracked in accountedBalance and would
+    /// otherwise be permanently stranded.
+    function recoverExcessETH() external {
+        uint256 excess = address(this).balance - accountedBalance;
+        if (excess == 0) return;
+        (bool ok, ) = payable(factoryContractAddress).call{value: excess}("");
+        if (!ok) revert WithdrawalFailed(excess);
     }
 
     receive() external payable {}

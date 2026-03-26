@@ -76,7 +76,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
 
             await expect(
                 token.setFactoryAndTransferOwnership(ethers.ZeroAddress)
-            ).to.be.revertedWith("Invalid factory address");
+            ).to.be.revertedWithCustomError(token, "InvalidFactoryAddress");
         });
 
         it("Should only allow setting factory once", async () => {
@@ -86,7 +86,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
 
             await expect(
                 token.connect(factory).setFactoryAndTransferOwnership(campaign1.address)
-            ).to.be.revertedWith("Factory already set");
+            ).to.be.revertedWithCustomError(token, "FactoryAlreadySet");
         });
     });
 
@@ -114,7 +114,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
 
             await expect(
                 token.connect(factory).addCrowdfundingContract(ethers.ZeroAddress)
-            ).to.be.revertedWith("Invalid contract address");
+            ).to.be.revertedWithCustomError(token, "InvalidContractAddress");
         });
 
         it("Should allow factory to remove crowdfunding contract", async () => {
@@ -186,7 +186,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
             const mintAmount = ethers.parseEther("100");
             await expect(
                 token.connect(campaign1).mint(user1.address, mintAmount)
-            ).to.be.revertedWith("Only crowdfunding contracts can mint");
+            ).to.be.revertedWithCustomError(token, "OnlyCrowdfundingContractsCanMint");
         });
 
         it("Should revert when minting to zero address", async () => {
@@ -207,7 +207,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
 
             await expect(
                 token.connect(campaign1).mint(user1.address, 0)
-            ).to.be.revertedWith("Amount must be greater than zero");
+            ).to.be.revertedWithCustomError(token, "AmountMustBeGreaterThanZero");
         });
 
         it("Should allow multiple mints to same user", async () => {
@@ -283,7 +283,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
 
             await expect(
                 token.connect(campaign2).burnTokens(ethers.parseEther("50"), user1.address)
-            ).to.be.revertedWith("Only crowdfunding contracts can burn");
+            ).to.be.revertedWithCustomError(token, "OnlyCrowdfundingContractsCanBurn");
         });
 
         it("Should revert when burning zero amount", async () => {
@@ -294,7 +294,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
 
             await expect(
                 token.connect(campaign1).burnTokens(0, user1.address)
-            ).to.be.revertedWith("Amount must be greater than zero");
+            ).to.be.revertedWithCustomError(token, "AmountMustBeGreaterThanZero");
         });
 
         it("Should revert when burning from zero address", async () => {
@@ -433,7 +433,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
             // Try to mint - should fail
             await expect(
                 token.connect(campaign1).mint(user1.address, ethers.parseEther("50"))
-            ).to.be.revertedWith("Only crowdfunding contracts can mint");
+            ).to.be.revertedWithCustomError(token, "OnlyCrowdfundingContractsCanMint");
         });
 
         it("Should handle removed contract attempting to burn", async () => {
@@ -448,7 +448,7 @@ describe("CrowdFundingToken - Comprehensive Tests", () => {
             // Try to burn - should fail
             await expect(
                 token.connect(campaign1).burnTokens(ethers.parseEther("50"), user1.address)
-            ).to.be.revertedWith("Only crowdfunding contracts can burn");
+            ).to.be.revertedWithCustomError(token, "OnlyCrowdfundingContractsCanBurn");
         });
 
         it("Should maintain accurate total supply through complex operations", async () => {

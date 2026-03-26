@@ -69,7 +69,7 @@ describe("CrowdFundingToken", () => {
 
             await expect(
                 tokenContract.setFactoryAndTransferOwnership(ethers.ZeroAddress)
-            ).to.be.revertedWith("Invalid factory address")
+            ).to.be.revertedWithCustomError(tokenContract, "InvalidFactoryAddress")
         })
 
         it("Should revert if non-owner tries to set factory", async () => {
@@ -99,7 +99,7 @@ describe("CrowdFundingToken", () => {
 
             await expect(
                 tokenContract.addCrowdfundingContract(ethers.ZeroAddress)
-            ).to.be.revertedWith("Invalid contract address")
+            ).to.be.revertedWithCustomError(tokenContract, "InvalidContractAddress")
         })
 
         it("Should allow owner to remove crowdfunding contract", async () => {
@@ -163,7 +163,7 @@ describe("CrowdFundingToken", () => {
 
             await expect(
                 tokenContract.connect(accounts[1]).mint(await accounts[2].getAddress(), amount)
-            ).to.be.revertedWith("Only crowdfunding contracts can mint")
+            ).to.be.revertedWithCustomError(tokenContract, "OnlyCrowdfundingContractsCanMint")
         })
 
         it("Should allow approved contract to burn tokens", async () => {
@@ -192,7 +192,7 @@ describe("CrowdFundingToken", () => {
 
             await expect(
                 tokenContract.connect(accounts[2]).burnTokens(amount, accounts[1].address)
-            ).to.be.revertedWith("Only crowdfunding contracts can burn")
+            ).to.be.revertedWithCustomError(tokenContract, "OnlyCrowdfundingContractsCanBurn")
         })
     })
 

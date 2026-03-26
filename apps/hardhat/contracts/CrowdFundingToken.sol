@@ -12,6 +12,14 @@ contract CrowdFundingToken is ERC20, ERC20Burnable, Ownable {
     event CrowdfundingContractAdded(address indexed contractAddress);
     event CrowdfundingContractRemoved(address indexed contractAddress);
 
+    // Errors
+    error FactoryAlreadySet();
+    error InvalidFactoryAddress();
+    error InvalidContractAddress();
+    error OnlyCrowdfundingContractsCanMint();
+    error OnlyCrowdfundingContractsCanBurn();
+    error AmountMustBeGreaterThanZero();
+
     constructor() ERC20("MWG Donation Token", "MWG-DT") Ownable(msg.sender) {}
 
     // Initially owned by deployer
@@ -19,8 +27,8 @@ contract CrowdFundingToken is ERC20, ERC20Burnable, Ownable {
     function setFactoryAndTransferOwnership(
         address _factoryAddress
     ) external onlyOwner {
-        require(!factorySet, "Factory already set");
-        require(_factoryAddress != address(0), "Invalid factory address");
+        if (factorySet) revert FactoryAlreadySet();
+        if (_factoryAddress == address(0)) revert InvalidFactoryAddress();
         factorySet = true;
         crowdfundingContracts[_factoryAddress] = true;
         emit CrowdfundingContractAdded(_factoryAddress);
@@ -28,7 +36,7 @@ contract CrowdFundingToken is ERC20, ERC20Burnable, Ownable {
     }
 
     function addCrowdfundingContract(address _contract) external onlyOwner {
-        require(_contract != address(0), "Invalid contract address");
+        if (_contract == address(0)) revert InvalidContractAddress();
         crowdfundingContracts[_contract] = true;
         emit CrowdfundingContractAdded(_contract);
     }
@@ -39,20 +47,16 @@ contract CrowdFundingToken is ERC20, ERC20Burnable, Ownable {
     }
 
     function mint(address to, uint256 amount) external {
-        require(
-            crowdfundingContracts[msg.sender],
-            "Only crowdfunding contracts can mint"
-        );
-        require(amount > 0, "Amount must be greater than zero");
+        if (!crowdfundingContracts[msg.sender])
+            revert OnlyCrowdfundingContractsCanMint();
+        if (amount == 0) revert AmountMustBeGreaterThanZero();
         _mint(to, amount);
     }
 
     function burnTokens(uint256 amount, address from) external {
-        require(
-            crowdfundingContracts[msg.sender],
-            "Only crowdfunding contracts can burn"
-        );
-        require(amount > 0, "Amount must be greater than zero");
+        if (!crowdfundingContracts[msg.sender])
+            revert OnlyCrowdfundingContractsCanBurn();
+        if (amount == 0) revert AmountMustBeGreaterThanZero();
         _burn(from, amount);
     }
 }
